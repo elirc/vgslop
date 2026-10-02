@@ -37,3 +37,11 @@ npm test             # server (supertest vs strata_test DB) + web suites
 ```
 
 See `PLAN.md` for the architecture, domain flows, API surface, and module layout.
+
+## Known limitations (v1)
+
+- A REJECTED payroll run permanently occupies its (org, country, period) slot — the unique
+  constraint blocks re-creating that exact period. Workaround: adjust the period by one day.
+- Expense reimbursement matches claims by `createdAt` within the payroll period and ignores
+  claim currency (assumed to match the worker's country currency).
+- FX rates are static per country (`Country.fxToUsd`); invoices are always billed in USD.

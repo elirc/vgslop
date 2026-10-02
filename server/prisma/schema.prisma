@@ -1,0 +1,358 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  CLIENT_ADMIN
+  WORKER
+}
+
+enum OrgStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum WorkerStatus {
+  ONBOARDING
+  ACTIVE
+  OFFBOARDING
+  TERMINATED
+}
+
+enum ContractStatus {
+  DRAFT
+  SENT
+  SIGNED
+  ACTIVE
+  TERMINATED
+}
+
+enum DocumentKind {
+  PASSPORT
+  NATIONAL_ID
+  TAX_FORM
+  BANK_DETAILS
+  VISA
+}
+
+enum DocumentStatus {
+  REQUIRED
+  SUBMITTED
+  VERIFIED
+  REJECTED
+  EXPIRED
+}
+
+enum PayrollRunStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  PROCESSED
+  REJECTED
+}
+
+enum TimeOffType {
+  VACATION
+  SICK
+  PARENTAL
+  UNPAID
+}
+
+enum TimeOffStatus {
+  PENDING
+  APPROVED
+  DENIED
+  CANCELLED
+}
+
+enum ExpenseStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  REIMBURSED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PAID
+  OVERDUE
+}
+
+enum InvoiceLineKind {
+  PAYROLL
+  EMPLOYER_COST
+  PLATFORM_FEE
+  EXPENSE
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         Role
+  orgId        String?
+  org          Organization? @relation(fields: [orgId], references: [id])
+  workerId     String?  @unique
+  worker       Worker?  @relation(fields: [workerId], references: [id])
+  createdAt    DateTime @default(now())
+
+  quotes      Quote[]
+  auditEvents AuditEvent[]
+}
+
+model Organization {
+  id          String    @id @default(cuid())
+  name        String
+  legalName   String
+  countryCode String
+  country     Country   @relation(fields: [countryCode], references: [code])
+  status      OrgStatus @default(ACTIVE)
+  createdAt   DateTime  @default(now())
+
+  users       User[]
+  workers     Worker[]
+  contracts   Contract[]
+  quotes      Quote[]
+  payrollRuns PayrollRun[]
+  timeOff     TimeOffRequest[]
+  expenses    ExpenseClaim[]
+  invoices    Invoice[]
+  auditEvents AuditEvent[]
+}
+
+model Country {
+  code              String  @id // ISO-3166 alpha-3
+  name              String
+  currency          String // ISO-4217
+  fxToUsd           Decimal @db.Decimal(14, 6) // 1 local unit = fxToUsd USD
+  employerBurdenPct Decimal @db.Decimal(6, 2)
+  probationMaxMonths Int
+  minAnnualLeaveDays Int
+  noticePeriodDays  Int
+  platformFeeMonthly Decimal @db.Decimal(10, 2) // USD
+
+  orgs        Organization[]
+  workers     Worker[]
+  contracts   Contract[]
+  quotes      Quote[]
+  payrollRuns PayrollRun[]
+}
+
+model Worker {
+  id          String       @id @default(cuid())
+  orgId       String
+  org         Organization @relation(fields: [orgId], references: [id])
+  countryCode String
+  country     Country      @relation(fields: [countryCode], references: [code])
+  firstName   String
+  lastName    String
+  email       String
+  title       String
+  status      WorkerStatus @default(ONBOARDING)
+  startDate   DateTime     @db.Date
+  createdAt   DateTime     @default(now())
+
+  user      User?
+  contracts Contract[]
+  documents ComplianceDocument[]
+  payslips  Payslip[]
+  timeOff   TimeOffRequest[]
+  expenses  ExpenseClaim[]
+
+  @@index([orgId])
+}
+
+model ComplianceDocument {
+  id             String         @id @default(cuid())
+  workerId       String
+  worker         Worker         @relation(fields: [workerId], references: [id])
+  kind           DocumentKind
+  status         DocumentStatus @default(REQUIRED)
+  fileName       String?
+  expiresOn      DateTime?      @db.Date
+  submittedAt    DateTime?
+  verifiedAt     DateTime?
+  rejectedReason String?
+
+  @@index([workerId])
+}
+
+model Contract {
+  id                String         @id @default(cuid())
+  workerId          String
+  worker            Worker         @relation(fields: [workerId], references: [id])
+  orgId             String
+  org               Organization   @relation(fields: [orgId], references: [id])
+  countryCode       String
+  country           Country        @relation(fields: [countryCode], references: [code])
+  currency          String
+  annualSalary      Decimal        @db.Decimal(14, 2)
+  probationMonths   Int
+  ptoDays           Int
+  noticeDays        Int
+  status            ContractStatus @default(DRAFT)
+  startDate         DateTime       @db.Date
+  endDate           DateTime?      @db.Date
+  signedAt          DateTime?
+  terminatedAt      DateTime?
+  terminationReason String?
+  createdAt         DateTime       @default(now())
+
+  @@index([orgId])
+  @@index([workerId])
+}
+
+model Quote {
+  id                 String   @id @default(cuid())
+  orgId              String
+  org                Organization @relation(fields: [orgId], references: [id])
+  countryCode        String
+  country            Country  @relation(fields: [countryCode], references: [code])
+  currency           String
+  grossAnnualSalary  Decimal  @db.Decimal(14, 2)
+  employerBurden     Decimal  @db.Decimal(14, 2)
+  platformFeeAnnual  Decimal  @db.Decimal(14, 2) // USD
+  totalAnnualCost    Decimal  @db.Decimal(14, 2) // local
+  totalAnnualCostUsd Decimal  @db.Decimal(14, 2)
+  createdById        String
+  createdBy          User     @relation(fields: [createdById], references: [id])
+  createdAt          DateTime @default(now())
+
+  @@index([orgId])
+}
+
+model PayrollRun {
+  id                String           @id @default(cuid())
+  orgId             String
+  org               Organization     @relation(fields: [orgId], references: [id])
+  countryCode       String
+  country           Country          @relation(fields: [countryCode], references: [code])
+  currency          String
+  periodStart       DateTime         @db.Date
+  periodEnd         DateTime         @db.Date
+  status            PayrollRunStatus @default(DRAFT)
+  totalGross        Decimal          @default(0) @db.Decimal(14, 2)
+  totalEmployerCost Decimal          @default(0) @db.Decimal(14, 2)
+  totalNet          Decimal          @default(0) @db.Decimal(14, 2)
+  rejectedReason    String?
+  processedAt       DateTime?
+  createdAt         DateTime         @default(now())
+
+  payslips Payslip[]
+  invoices Invoice[]
+
+  @@unique([orgId, countryCode, periodStart, periodEnd])
+}
+
+model Payslip {
+  id             String     @id @default(cuid())
+  payrollRunId   String
+  payrollRun     PayrollRun @relation(fields: [payrollRunId], references: [id], onDelete: Cascade)
+  workerId       String
+  worker         Worker     @relation(fields: [workerId], references: [id])
+  currency       String
+  gross          Decimal    @db.Decimal(14, 2)
+  employerCost   Decimal    @db.Decimal(14, 2)
+  deductions     Decimal    @db.Decimal(14, 2)
+  reimbursements Decimal    @default(0) @db.Decimal(14, 2)
+  net            Decimal    @db.Decimal(14, 2)
+  lines          Json // PayslipLine[]
+
+  @@unique([payrollRunId, workerId])
+}
+
+model TimeOffRequest {
+  id          String        @id @default(cuid())
+  workerId    String
+  worker      Worker        @relation(fields: [workerId], references: [id])
+  orgId       String
+  org         Organization  @relation(fields: [orgId], references: [id])
+  type        TimeOffType
+  startDate   DateTime      @db.Date
+  endDate     DateTime      @db.Date
+  days        Int
+  status      TimeOffStatus @default(PENDING)
+  note        String?
+  decidedById String?
+  decidedAt   DateTime?
+  createdAt   DateTime      @default(now())
+
+  @@index([orgId])
+  @@index([workerId])
+}
+
+model ExpenseClaim {
+  id          String        @id @default(cuid())
+  workerId    String
+  worker      Worker        @relation(fields: [workerId], references: [id])
+  orgId       String
+  org         Organization  @relation(fields: [orgId], references: [id])
+  category    String
+  description String
+  amount      Decimal       @db.Decimal(14, 2)
+  currency    String
+  receiptName String?
+  status      ExpenseStatus @default(PENDING)
+  decidedById String?
+  decidedAt   DateTime?
+  reimbursedInPayslipId String?
+  createdAt   DateTime      @default(now())
+
+  @@index([orgId])
+  @@index([workerId])
+}
+
+model Invoice {
+  id           String        @id @default(cuid())
+  orgId        String
+  org          Organization  @relation(fields: [orgId], references: [id])
+  number       String        @unique
+  payrollRunId String?
+  payrollRun   PayrollRun?   @relation(fields: [payrollRunId], references: [id])
+  periodStart  DateTime      @db.Date
+  periodEnd    DateTime      @db.Date
+  status       InvoiceStatus @default(DRAFT)
+  subtotalUsd  Decimal       @db.Decimal(14, 2)
+  feesUsd      Decimal       @db.Decimal(14, 2)
+  totalUsd     Decimal       @db.Decimal(14, 2)
+  issuedAt     DateTime?
+  dueDate      DateTime?     @db.Date
+  paidAt       DateTime?
+  createdAt    DateTime      @default(now())
+
+  lines InvoiceLine[]
+
+  @@index([orgId])
+}
+
+model InvoiceLine {
+  id        String          @id @default(cuid())
+  invoiceId String
+  invoice   Invoice         @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  kind      InvoiceLineKind
+  description String
+  amountUsd Decimal         @db.Decimal(14, 2)
+}
+
+model AuditEvent {
+  id          String   @id @default(cuid())
+  orgId       String?
+  org         Organization? @relation(fields: [orgId], references: [id])
+  actorUserId String?
+  actor       User?    @relation(fields: [actorUserId], references: [id])
+  action      String
+  entity      String
+  entityId    String
+  meta        Json     @default("{}")
+  createdAt   DateTime @default(now())
+
+  @@index([orgId, createdAt])
+}
